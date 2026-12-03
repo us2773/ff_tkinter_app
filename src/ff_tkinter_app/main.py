@@ -8,6 +8,7 @@ from tkinter import messagebox
 from .application.service import VideoService
 from .infrastructure.api_client import HttpAnalysisClient
 from .infrastructure.camera import OpenCvRecorder
+from .infrastructure.video_metadata import read_capture_time
 from .presentation.window import MainWindow
 from .settings import load_settings
 
@@ -28,7 +29,8 @@ def main():
     client = HttpAnalysisClient(settings.base_url, settings.connect_timeout_seconds,
                                 settings.response_timeout_seconds)
     service = VideoService(OpenCvRecorder(settings.camera_index), client,
-                           settings.recordings_directory, settings.sample_video)
+                           settings.recordings_directory, settings.sample_video,
+                           read_capture_time=read_capture_time)
     MainWindow(root, service, settings.base_url)
     root.deiconify()
     root.mainloop()

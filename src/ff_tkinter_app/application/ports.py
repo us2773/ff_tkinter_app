@@ -39,6 +39,12 @@ class AppEvent:
 
 
 @dataclass(frozen=True)
+class CaptureTimeRequired:
+    video: Path
+    user_id: str
+
+
+@dataclass(frozen=True)
 class UsersLoaded:
     users: tuple[UserIdentity, ...]
 
@@ -73,7 +79,9 @@ class BaselineChanged:
     measurement_id: str
 
 
-ServiceEvent = AppEvent | UsersLoaded | UserRegistered | RegistrationIssue | HistoryLoaded | BaselineChanged
+ServiceEvent = (
+    AppEvent | CaptureTimeRequired | UsersLoaded | UserRegistered | RegistrationIssue | HistoryLoaded | BaselineChanged
+)
 
 
 class Recorder(Protocol):

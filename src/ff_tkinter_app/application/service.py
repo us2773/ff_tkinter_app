@@ -8,7 +8,7 @@ from typing import Callable
 from uuid import uuid4
 
 from .ports import (
-    AnalysisClient, ApiResponse, AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary,
+    AnalysisClient, ApiResponse, AppEvent, BaselineChanged, CaptureTimeRequired, HistoryLoaded, MeasurementSummary,
     OperationCancelled, Recorder, RegistrationIssue, ServiceEvent, UserIdentity, UserRegistered, UsersLoaded,
 )
 
@@ -17,11 +17,13 @@ class VideoService:
     RECORDING_SECONDS = 10
 
     def __init__(self, recorder: Recorder, client: AnalysisClient,
-                 recordings_directory: Path, sample_video: Path):
+                 recordings_directory: Path, sample_video: Path,
+                 *, read_capture_time: Callable[[Path], datetime | None]):
         self.recorder = recorder
         self.client = client
         self.recordings_directory = recordings_directory
         self.sample_video = sample_video
+        self.read_capture_time = read_capture_time
 
     def load_users(self, emit: Callable[[ServiceEvent], None], cancelled: Event):
         self._check_cancelled(cancelled)
@@ -119,13 +121,11 @@ class VideoService:
         emit(AppEvent("log", f"撮影を終了し、保存しました：{recording_result.path}"))
         self.send_video(recording_result.path, user_id, recording_result.captured_at, emit, cancelled)
 
-    def send_video(self, video: Path, user_id: str, captured_at: datetime,
-                   emit: Callable[[ServiceEvent], None], cancelled: Event):
+    def send_video(self, video: Path, user_id: str, captured_at: datetime | None,
+                   emit: Callable[[ServiceEvent], None], cancelled: Event) -> CaptureTimeRequired | None:
         self._check_cancelled(cancelled)
         if not user_id.strip():
             raise ValueError("利用者を選択してください。")
-        if captured_at.utcoffset() is None:
-            raise ValueError("撮影日時には時差を指定してください。")
         video = video.resolve()
         if not video.is_file():
             raise ValueError(f"動画が見つかりません：{video}")
@@ -133,6 +133,19 @@ class VideoService:
             raise ValueError("対応する動画形式はMP4とMOVです。")
         if video.stat().st_size == 0:
             raise ValueError("動画ファイルが空です。")
+        if captured_at is None:
+            emit(AppEvent("status", "動画から撮影日時を取得中"))
+            try:
+                captured_at = self.read_capture_time(video)
+            except FileNotFoundError:
+                emit(AppEvent("log", "ffprobeが見つかりません。日時の自動取得にはFFmpegが必要です。"))
+            self._check_cancelled(cancelled)
+            if captured_at is None:
+                emit(AppEvent("status", "撮影日時の入力待ち"))
+                return CaptureTimeRequired(video, user_id)
+            emit(AppEvent("log", f"動画から取得した撮影日時：{captured_at.isoformat()}"))
+        if captured_at.utcoffset() is None:
+            raise ValueError("撮影日時には時差を指定してください。")
         emit(AppEvent("status", "送信中"))
         emit(AppEvent("log", f"動画を送信しています：{video}"))
 
@@ -157,6 +170,7 @@ class VideoService:
             emit(AppEvent("status", "測定は保存されませんでした"))
         else:
             emit(AppEvent("status", "受信完了（保存結果は応答を確認）"))
+        return None
 
     @staticmethod
     def _log_response(response: ApiResponse, emit: Callable[[ServiceEvent], None]):

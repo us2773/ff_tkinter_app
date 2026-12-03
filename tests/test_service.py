@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 from ff_tkinter_app.application.ports import (
-    ApiResponse, AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary, OperationCancelled,
+    ApiResponse, AppEvent, BaselineChanged, CaptureTimeRequired, HistoryLoaded, MeasurementSummary, OperationCancelled,
     RecordedVideo, RegistrationIssue, UserIdentity, UserRegistered, UsersLoaded,
 )
 from ff_tkinter_app.application.service import VideoService
@@ -25,7 +25,9 @@ class ServiceTests(unittest.TestCase):
         self.client = Mock()
         self.response = ApiResponse(200, '{"status":"partial","unknown":null}')
         self.client.analyze.side_effect = lambda path, user, captured_at, waiting: (waiting(), self.response)[1]
-        self.service = VideoService(self.recorder, self.client, self.directory, self.video)
+        self.read_capture_time = Mock(return_value=None)
+        self.service = VideoService(self.recorder, self.client, self.directory, self.video,
+                                    read_capture_time=self.read_capture_time)
         self.captured_at = datetime.fromisoformat("2026-12-03T09:00:00+09:00")
 
     def test_register_user_logs_both_responses_and_refreshes_users(self):
@@ -55,6 +57,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.client.analyze.call_args.args[:3], (self.video, "a", self.captured_at))
         self.assertEqual([e.text for e in self.events if e.kind == "response"], [self.response.body])
         self.assertIn("測定は保存されませんでした", [e.text for e in self.events if e.kind == "status"])
+        self.read_capture_time.assert_not_called()
+
+    def test_file_upload_reads_capture_time_when_not_supplied(self):
+        self.read_capture_time.return_value = self.captured_at
+        self.service.send_video(self.video, "a", None, self.events.append, self.cancelled)
+        self.read_capture_time.assert_called_once_with(self.video.resolve())
+        self.assertEqual(self.client.analyze.call_args.args[:3], (self.video, "a", self.captured_at))
+
+    def test_file_upload_waits_for_manual_input_when_capture_time_is_missing(self):
+        result = self.service.send_video(self.video, "a", None, self.events.append, self.cancelled)
+        self.assertEqual(result, CaptureTimeRequired(self.video.resolve(), "a"))
+        self.client.analyze.assert_not_called()
 
     def test_load_users_returns_ids_and_names(self):
         self.client.list_users.return_value = ApiResponse(200, '{"users":[{"user_id":"a","name":"利用者A"}]}')

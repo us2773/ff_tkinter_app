@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from ff_tkinter_app.application.ports import (
-    AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary, RegistrationIssue,
+    AppEvent, BaselineChanged, CaptureTimeRequired, HistoryLoaded, MeasurementSummary, RegistrationIssue,
     UserIdentity, UserRegistered, UsersLoaded,
 )
 from ff_tkinter_app.presentation.window import MainWindow
@@ -48,15 +48,13 @@ class WindowTests(unittest.TestCase):
         gate = threading.Event()
 
         def action(video, user_id, captured_at, emit, _cancelled):
-            self.assertEqual((video, user_id, captured_at.isoformat()),
-                             (Path("sample.mp4"), "a", "2026-12-03T09:00:00+09:00"))
+            self.assertEqual((video, user_id, captured_at), (Path("sample.mp4"), "a", None))
             worker_ids.append(threading.get_ident())
             gate.wait(1)
             emit(AppEvent("response", '{"message":"日本語", "unknown":null}'))
 
         self.service.send_video.side_effect = action
-        with patch("ff_tkinter_app.presentation.window.simpledialog.askstring", return_value="2026-12-03T09:00:00+09:00"):
-            self.window.buttons[2].invoke()
+        self.window.buttons[2].invoke()
         self.assertTrue(all(button.instate(["disabled"]) for button in self.window.buttons))
         self.assertTrue(all(button.instate(["disabled"]) for button in self.window.user_buttons))
         gate.set()
@@ -76,19 +74,34 @@ class WindowTests(unittest.TestCase):
         with patch("ff_tkinter_app.presentation.window.filedialog.askopenfilename", return_value=""):
             self.window.buttons[1].invoke()
         self.service.send_video.assert_not_called()
+        self.service.send_video.side_effect = lambda video, user_id, captured_at, *_: (
+            CaptureTimeRequired(video, user_id) if captured_at is None else None
+        )
         with patch("ff_tkinter_app.presentation.window.filedialog.askopenfilename", return_value="C:/video.mp4"), \
              patch("ff_tkinter_app.presentation.window.simpledialog.askstring", return_value=None):
             self.window.buttons[1].invoke()
-        self.service.send_video.assert_not_called()
+            self.pump_until_idle()
+        self.assertEqual(self.service.send_video.call_args.args[:3], (Path("C:/video.mp4"), "b", None))
+        self.service.send_video.assert_called_once()
         with patch("ff_tkinter_app.presentation.window.filedialog.askopenfilename", return_value="C:/video.mp4"), \
              patch("ff_tkinter_app.presentation.window.simpledialog.askstring",
                    side_effect=["2026-12-03T09:00:00", "2026-12-03T09:00:00+09:00"]), \
              patch("ff_tkinter_app.presentation.window.messagebox.showerror") as showerror:
             self.window.buttons[1].invoke()
+            self.pump_until_idle()
         showerror.assert_called_once()
-        self.pump_until_idle()
         self.assertEqual(self.service.send_video.call_args.args[:3],
                          (Path("C:/video.mp4"), "b", datetime.fromisoformat("2026-12-03T09:00:00+09:00")))
+
+    def test_selected_file_does_not_open_capture_time_dialog_if_send_completes(self):
+        self.choose_user()
+        self.service.send_video.return_value = None
+        with patch("ff_tkinter_app.presentation.window.filedialog.askopenfilename", return_value="C:/video.mov"), \
+             patch("ff_tkinter_app.presentation.window.simpledialog.askstring") as askstring:
+            self.window.buttons[1].invoke()
+            self.pump_until_idle()
+        self.assertEqual(self.service.send_video.call_args.args[:3], (Path("C:/video.mov"), "a", None))
+        askstring.assert_not_called()
 
     def test_users_load_at_start_and_require_explicit_selection(self):
         self.service.load_users.assert_called_once()

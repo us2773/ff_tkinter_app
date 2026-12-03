@@ -10,7 +10,7 @@ from tkinter.scrolledtext import ScrolledText
 from typing import Callable
 
 from ..application.ports import (
-    AppEvent, BaselineChanged, HistoryLoaded, OperationCancelled, RegistrationIssue,
+    AppEvent, BaselineChanged, CaptureTimeRequired, HistoryLoaded, OperationCancelled, RegistrationIssue,
     ServiceEvent, UserRegistered, UsersLoaded,
 )
 from ..application.service import VideoService
@@ -99,13 +99,19 @@ class MainWindow:
         user_id = self.selected_user.get()
         if not user_id or self.busy or self.closing:
             return
+        self._close_history()
+        self._start(lambda emit, cancelled: self.service.send_video(video, user_id, None, emit, cancelled))
+
+    def _ask_capture_time(self, event: CaptureTimeRequired):
         while True:
             text = simpledialog.askstring(
-                "撮影日時の確認",
-                f"{video.name}\n撮影日時を時差付きで入力してください。\n例：2026-12-03T09:00:00+09:00",
+                "撮影日時の入力",
+                f"{event.video.name}\n動画から時差付きの撮影日時を取得できませんでした。"
+                "\n実際の撮影日時を入力してください。\n例：2026-12-03T09:00:00+09:00",
                 parent=self.root,
             )
             if text is None:
+                self.status.set("状態：送信を中止しました")
                 return
             try:
                 captured_at = datetime.fromisoformat(text.strip())
@@ -115,8 +121,9 @@ class MainWindow:
                 messagebox.showerror("撮影日時を確認してください", "日時と時差を入力してください。", parent=self.root)
                 continue
             break
-        self._close_history()
-        self._start(lambda emit, cancelled: self.service.send_video(video, user_id, captured_at, emit, cancelled))
+        self._start(lambda emit, cancelled: self.service.send_video(
+            event.video, event.user_id, captured_at, emit, cancelled,
+        ))
 
     def _show_users(self, event: UsersLoaded):
         for button in self.user_buttons:
@@ -224,8 +231,11 @@ class MainWindow:
         self._update_controls()
 
         def run():
+            completion = AppEvent("finished", "")
             try:
-                action(self.events.put, self.cancelled)
+                result = action(self.events.put, self.cancelled)
+                if isinstance(result, CaptureTimeRequired):
+                    completion = result
             except OperationCancelled:
                 self.events.put(AppEvent("log", "終了操作により処理を中止しました。"))
             except (OSError, http.client.HTTPException, ValueError, RuntimeError) as exc:
@@ -235,7 +245,7 @@ class MainWindow:
                 self.events.put(AppEvent("status", "失敗"))
                 self.events.put(AppEvent("log", f"予期しないエラー：{type(exc).__name__}: {exc}"))
             finally:
-                self.events.put(AppEvent("finished", ""))
+                self.events.put(completion)
 
         Thread(target=run, name="client-worker", daemon=True).start()
 
@@ -260,6 +270,11 @@ class MainWindow:
                 elif isinstance(event, BaselineChanged):
                     if self.history is not None and self.history.user_id == event.user_id:
                         self.history.mark_baseline(event.measurement_id)
+                elif isinstance(event, CaptureTimeRequired):
+                    self.busy = False
+                    if not self.closing:
+                        self._ask_capture_time(event)
+                    self._update_controls()
                 elif event.kind == "finished":
                     self.busy = False
                     self._update_controls()
