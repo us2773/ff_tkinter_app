@@ -36,7 +36,7 @@ Copy-Item config.example.toml config.local.toml
 
 ### APIの接続先を設定する
 
-サーバー側でv2を含むAPIを起動します。起動方法と公開設定は、[開発・運用コマンド集](https://github.com/us2773/fatigue-analysis-kit/wiki/%E9%96%8B%E7%99%BA%E3%83%BB%E9%81%8B%E7%94%A8%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E9%9B%86) と [サーバーAPIのREADME](https://github.com/us2773/fatigue-analysis-kit/blob/feat/real-api-startup/api/README.md#実分析への接続) を参照します。
+サーバー側でv2を含むAPIを起動します。起動方法と公開設定は、[開発・運用コマンド集](https://github.com/us2773/fatigue-analysis-kit/wiki/%E9%96%8B%E7%99%BA%E3%83%BB%E9%81%8B%E7%94%A8%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E9%9B%86) と [サーバーAPIのREADME](https://github.com/us2773/fatigue-analysis-kit/blob/feat/user-registration/api/README.md#実分析への接続) を参照します。
 
 `config.local.toml` の `base_url` を、APIを公開しているアドレスに合わせます。同じPCでローカル公開を使う例です。
 
@@ -84,7 +84,7 @@ curl.exe --fail-with-body http://127.0.0.1:8000/v2/users
 docker compose --env-file .env --project-name fatigue-analysis-kit -f compose.yaml -f compose.api.yaml -f compose.real.yaml exec -T api python -m fatigue_analysis_api.measurements v2-test '動作確認用'
 ```
 
-`v2-test` と「動作確認用」は利用者IDと表示名の例です。同じIDで実行すると名前を更新するため、試験では既存の利用者と重ならないIDを使います。Tkinterを開いている場合は「一覧を更新」を押します。サンプルモードで起動している場合は、そのモードで使う登録手順を参照します。[モード別の利用者登録](https://github.com/us2773/fatigue-analysis-kit/blob/feat/real-api-startup/api/README.md#v2の測定登録と履歴)
+`v2-test` と「動作確認用」は利用者IDと表示名の例です。同じIDで実行すると名前を更新するため、試験では既存の利用者と重ならないIDを使います。Tkinterを開いている場合は「一覧を更新」を押します。サンプルモードで起動している場合は、そのモードで使う登録手順を参照します。[モード別の利用者登録](https://github.com/us2773/fatigue-analysis-kit/blob/feat/user-registration/api/README.md#v2の測定登録と履歴)
 
 ### 動画と保存先を設定する
 
@@ -133,13 +133,15 @@ docker compose --env-file .env --project-name fatigue-analysis-kit -f compose.ya
 分析応答に測定IDが含まれるときに「測定を保存しました」と表示します。分析の状態や特徴量別のエラーは応答本文で確認します。
 `X-Analysis-Mode` ヘッダーがある場合は、実分析かサンプルかをログで確認できます。
 
+撮影日時の入力画面が出る場合は、動画のメタデータと、クライアントPCで `ffprobe -version` が通るかを確認します。HTTP 500 / `ANALYSIS_FAILED` で `error.stage` が `au_extraction` の場合は、応答の `analysis_id` を控え、サーバーのOpenFace工程ログを確認します。[開発・運用コマンド集](https://github.com/us2773/fatigue-analysis-kit/wiki/%E9%96%8B%E7%99%BA%E3%83%BB%E9%81%8B%E7%94%A8%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E9%9B%86#troubleshooting)
+
 ## 3層構成
 
 | 層 | ディレクトリ | 責務 |
 | --- | --- | --- |
 | 表示層 | `src/ff_tkinter_app/presentation/` | Tkinter、ファイル選択、バックグラウンド処理と表示の連携 |
 | アプリケーション層 | `src/ff_tkinter_app/application/` | 撮影と送信の手順、3種類の入力の共通化、外部処理のインターフェース |
-| 外部処理層 | `src/ff_tkinter_app/infrastructure/` | OpenCV撮影・保存、ffprobeによる撮影日時の取得、標準ライブラリによるHTTP通信 |
+| 外部処理層 | `src/ff_tkinter_app/infrastructure/` | OpenCVによる撮影、FFmpegによる撮影日時の書き込み・取得、標準ライブラリによるHTTP通信 |
 
 `main.py`で設定を読み、外部処理の実装をアプリケーション層に渡します。
 アプリケーション層はTkinter・OpenCV・HTTPの具体的な実装を参照しません。
@@ -157,4 +159,4 @@ docker compose --env-file .env --project-name fatigue-analysis-kit -f compose.ya
 代替カメラと時計で10秒停止、保存とカメラ解放、失敗時の削除・送信抑止を確認します。
 GUIのテストは、利用者選択、ファイル送信時の日時自動取得と手入力への切り替え、履歴の最新選択と基準表示、非同期処理とログを確認します。
 
-実サーバーとの接続を確認するときは、登録済みの利用者を選び、動画を1本送ります。「測定を保存しました」が表示されたら履歴を開き、該当の撮影日時を確認します。基準表情を設定したら、履歴を開き直して「基準」の印が残ることを確認します。複数の利用者を登録している場合は、切り替え後に選択した利用者の履歴が表示されることも確かめます。
+実サーバーとの接続を確認するときは、登録済みの利用者を選び、「撮影して送信（10秒）」で結果を受け取ります。続けて、保存されたMP4を「ファイルを選ぶ」から送信し、手入力なしで結果を受け取れることを確認します。送信ごとに測定が保存されるため、この確認にはテスト用の利用者を使います。「履歴を開く」で両方の撮影日時を確認し、基準表情を設定したら履歴を開き直して「基準」の印が残ることを確認します。複数の利用者を登録している場合は、切り替え後に選択した利用者の履歴が表示されることも確かめます。
