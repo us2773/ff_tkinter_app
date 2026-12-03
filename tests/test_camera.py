@@ -1,3 +1,4 @@
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -47,8 +48,16 @@ class CameraTests(unittest.TestCase):
 
     def test_ten_seconds_produces_300_frames_and_releases_resources(self):
         remaining = []
-        result = OpenCvRecorder(0).record(self.destination, 10, remaining.append, Event())
-        self.assertEqual(result, self.destination)
+        capture_time = datetime(2026, 12, 3, 9, tzinfo=timezone(timedelta(hours=9)))
+        with patch("ff_tkinter_app.infrastructure.camera.datetime") as wall_clock:
+            def now():
+                self.assertEqual(self.reads, 1)
+                return capture_time
+
+            wall_clock.now.side_effect = now
+            result = OpenCvRecorder(0).record(self.destination, 10, remaining.append, Event())
+        self.assertEqual(result.path, self.destination)
+        self.assertEqual(result.captured_at, capture_time)
         self.assertEqual(self.writer.write.call_count, 300)
         self.assertEqual(remaining, list(range(10, -1, -1)))
         self.assertGreaterEqual(self.clock, 10)

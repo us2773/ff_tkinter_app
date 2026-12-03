@@ -1,10 +1,11 @@
 """Stream the video as the raw HTTP body; never multipart or base64."""
 
+from datetime import datetime
 import http.client
 import os
 from pathlib import Path
-from typing import Callable
-from urllib.parse import urlsplit
+from typing import BinaryIO, Callable
+from urllib.parse import urlencode, urlsplit
 
 from ..application.ports import ApiResponse
 
@@ -16,8 +17,27 @@ class HttpAnalysisClient:
         self.connect_timeout = connect_timeout_seconds
         self.response_timeout = response_timeout_seconds
 
-    def analyze(self, video: Path, on_waiting: Callable[[], None]) -> ApiResponse:
+    def list_users(self) -> ApiResponse:
+        return self._request("GET", "/v2/users")
+
+    def analyze(self, video: Path, user_id: str, captured_at: datetime,
+                on_waiting: Callable[[], None]) -> ApiResponse:
         media_type = {".mp4": "video/mp4", ".mov": "video/quicktime"}[video.suffix.lower()]
+        query = urlencode({
+            "pipeline": "daily",
+            "user_id": user_id,
+            "captured_at": captured_at.isoformat(),
+        })
+        with video.open("rb") as stream:
+            return self._request(
+                "POST", f"/v2/analyses?{query}", body=stream, on_sent=on_waiting,
+                headers={"Content-Type": media_type,
+                         "Content-Length": str(os.fstat(stream.fileno()).st_size)},
+            )
+
+    def _request(self, method: str, path: str, *, body: BinaryIO | bytes | None = None,
+                 headers: dict[str, str] | None = None,
+                 on_sent: Callable[[], None] | None = None) -> ApiResponse:
         connection_type = (http.client.HTTPSConnection if self.url.scheme == "https"
                            else http.client.HTTPConnection)
         connection = connection_type(self.url.hostname, self.url.port,
@@ -25,21 +45,17 @@ class HttpAnalysisClient:
         try:
             connection.connect()
             connection.sock.settimeout(self.response_timeout)
-            with video.open("rb") as stream:
-                connection.request(
-                    "POST", "/v1/analyses?pipeline=daily", body=stream,
-                    headers={"Content-Type": media_type,
-                             "Content-Length": str(os.fstat(stream.fileno()).st_size),
-                             "Accept": "application/json"},
-                )
-            on_waiting()
+            connection.request(method, path, body=body,
+                               headers={"Accept": "application/json", **(headers or {})})
+            if on_sent is not None:
+                on_sent()
             response = connection.getresponse()
-            body = response.read()
+            payload = response.read()
             encoding = response.headers.get_content_charset() or "utf-8"
             try:
-                text = body.decode(encoding, errors="replace")
+                text = payload.decode(encoding, errors="replace")
             except LookupError:
-                text = body.decode("utf-8", errors="replace")
+                text = payload.decode("utf-8", errors="replace")
             return ApiResponse(response.status, text, response.getheader("X-Analysis-Mode"))
         finally:
             connection.close()

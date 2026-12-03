@@ -1,3 +1,4 @@
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -6,8 +7,13 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from ff_tkinter_app.infrastructure.api_client import HttpAnalysisClient
+
+
+CAPTURED_AT = datetime.fromisoformat("2026-12-03T09:00:00+09:00")
+USER_ID = "demo + A"
 
 
 class ClientIntegrationTests(unittest.TestCase):
@@ -22,9 +28,16 @@ class ClientIntegrationTests(unittest.TestCase):
         test = self
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                test.received.update(path=self.path, headers=self.headers)
+                self.respond()
+
             def do_POST(self):
                 test.received.update(path=self.path, headers=self.headers,
                                      data=self.rfile.read(int(self.headers["Content-Length"])))
+                self.respond()
+
+            def respond(self):
                 encoded = test.body.encode("utf-8")
                 self.send_response(test.status_code)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -55,8 +68,12 @@ class ClientIntegrationTests(unittest.TestCase):
 
     def test_raw_upload_and_exact_response(self):
         waiting = []
-        response = self.client.analyze(self.video, lambda: waiting.append(True))
-        self.assertEqual(self.received["path"], "/v1/analyses?pipeline=daily")
+        response = self.client.analyze(self.video, USER_ID, CAPTURED_AT, lambda: waiting.append(True))
+        request = urlsplit(self.received["path"])
+        self.assertEqual(request.path, "/v2/analyses")
+        self.assertEqual(parse_qs(request.query), {
+            "pipeline": ["daily"], "user_id": [USER_ID], "captured_at": [CAPTURED_AT.isoformat()],
+        })
         self.assertEqual(self.received["data"], self.payload)
         self.assertEqual(self.received["headers"]["Content-Type"], "video/mp4")
         self.assertEqual(int(self.received["headers"]["Content-Length"]), len(self.payload))
@@ -70,13 +87,13 @@ class ClientIntegrationTests(unittest.TestCase):
                            (500, "<html>server failed</html>")]:
             with self.subTest(code=code):
                 self.status_code, self.body = code, body
-                response = self.client.analyze(self.video, lambda: None)
+                response = self.client.analyze(self.video, USER_ID, CAPTURED_AT, lambda: None)
                 self.assertEqual((response.status_code, response.body), (code, body))
 
     def test_mov_content_type(self):
         video = self.video.with_suffix(".mov")
         video.write_bytes(self.payload)
-        self.client.analyze(video, lambda: None)
+        self.client.analyze(video, USER_ID, CAPTURED_AT, lambda: None)
         self.assertEqual(self.received["headers"]["Content-Type"], "video/quicktime")
 
     def test_connection_failure_is_not_a_fake_success(self):
@@ -85,7 +102,13 @@ class ClientIntegrationTests(unittest.TestCase):
             port = reserved.getsockname()[1]
             client = HttpAnalysisClient(f"http://127.0.0.1:{port}", 0.2, 0.2)
             with self.assertRaises(OSError):
-                client.analyze(self.video, lambda: None)
+                client.analyze(self.video, USER_ID, CAPTURED_AT, lambda: None)
+
+    def test_user_directory(self):
+        self.body = '{"users":[{"user_id":"a","name":"利用者A"}]}'
+        response = self.client.list_users()
+        self.assertEqual(self.received["path"], "/v2/users")
+        self.assertEqual((response.status_code, response.body), (200, self.body))
 
 
 class ClientWireTests(unittest.TestCase):
@@ -126,9 +149,16 @@ class ClientWireTests(unittest.TestCase):
                         sock = MemorySocket(wire_response)
                         waiting = []
                         with patch("http.client.HTTPConnection.connect", lambda conn: setattr(conn, "sock", sock)):
-                            result = HttpAnalysisClient("http://127.0.0.1:8000").analyze(video, lambda: waiting.append(True))
+                            result = HttpAnalysisClient("http://127.0.0.1:8000").analyze(
+                                video, USER_ID, CAPTURED_AT, lambda: waiting.append(True),
+                            )
                         headers, transmitted = bytes(sock.sent).split(b"\r\n\r\n", 1)
-                        self.assertTrue(headers.startswith(b"POST /v1/analyses?pipeline=daily HTTP/1.1\r\n"))
+                        target = headers.split(b" ", 2)[1].decode("ascii")
+                        self.assertTrue(target.startswith("/v2/analyses?"))
+                        self.assertEqual(parse_qs(urlsplit(target).query), {
+                            "pipeline": ["daily"], "user_id": [USER_ID],
+                            "captured_at": [CAPTURED_AT.isoformat()],
+                        })
                         self.assertIn(f"Content-Type: {media_type}".encode(), headers)
                         self.assertIn(f"Content-Length: {len(payload)}".encode(), headers)
                         self.assertNotIn(b"Transfer-Encoding", headers)
@@ -143,4 +173,4 @@ class ClientWireTests(unittest.TestCase):
             video.write_bytes(b"video")
             with patch("http.client.HTTPConnection.connect", side_effect=TimeoutError("timed out")):
                 with self.assertRaises(TimeoutError):
-                    HttpAnalysisClient("http://127.0.0.1:8000").analyze(video, lambda: None)
+                    HttpAnalysisClient("http://127.0.0.1:8000").analyze(video, USER_ID, CAPTURED_AT, lambda: None)

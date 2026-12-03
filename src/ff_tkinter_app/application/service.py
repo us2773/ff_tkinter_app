@@ -1,12 +1,16 @@
 """All three input routes share exactly the same upload workflow."""
 
 from datetime import datetime
+import json
 from pathlib import Path
 from threading import Event
 from typing import Callable
 from uuid import uuid4
 
-from .ports import AnalysisClient, AppEvent, OperationCancelled, Recorder
+from .ports import (
+    AnalysisClient, ApiResponse, AppEvent, OperationCancelled, Recorder, ServiceEvent,
+    UserIdentity, UsersLoaded,
+)
 
 
 class VideoService:
@@ -19,7 +23,24 @@ class VideoService:
         self.recordings_directory = recordings_directory
         self.sample_video = sample_video
 
-    def record_and_send(self, emit: Callable[[AppEvent], None], cancelled: Event):
+    def load_users(self, emit: Callable[[ServiceEvent], None], cancelled: Event):
+        self._check_cancelled(cancelled)
+        emit(AppEvent("status", "利用者一覧を取得中"))
+        payload = self._resource(self.client.list_users(), emit, "利用者一覧の取得")
+        try:
+            users = tuple(UserIdentity(user["user_id"], user["name"]) for user in payload["users"])
+            if not isinstance(payload["users"], list) or any(
+                not isinstance(user.user_id, str) or not user.user_id.strip()
+                or not isinstance(user.name, str) or not user.name.strip()
+                for user in users
+            ) or len({user.user_id for user in users}) != len(users):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("利用者一覧の応答形式が正しくありません。") from exc
+        emit(UsersLoaded(users))
+        emit(AppEvent("status", "利用者を選択してください" if users else "利用者が登録されていません"))
+
+    def record_and_send(self, user_id: str, emit: Callable[[ServiceEvent], None], cancelled: Event):
         self._check_cancelled(cancelled)
         emit(AppEvent("status", "カメラを準備中"))
         emit(AppEvent("log", "カメラを準備しています。撮影は10秒で自動停止します。"))
@@ -30,21 +51,22 @@ class VideoService:
                 emit(AppEvent("log", "撮影を開始しました。"))
             emit(AppEvent("status", f"撮影中（残り{remaining}秒）"))
 
-        video = self.recorder.record(
+        recording_result = self.recorder.record(
             self.recordings_directory / name,
             self.RECORDING_SECONDS,
             recording,
             cancelled,
         )
-        emit(AppEvent("log", f"撮影を終了し、保存しました：{video}"))
-        self.send_video(video, emit, cancelled)
+        emit(AppEvent("log", f"撮影を終了し、保存しました：{recording_result.path}"))
+        self.send_video(recording_result.path, user_id, recording_result.captured_at, emit, cancelled)
 
-    def send_sample(self, emit: Callable[[AppEvent], None], cancelled: Event):
-        emit(AppEvent("log", f"サンプル動画を使用します：{self.sample_video}"))
-        self.send_video(self.sample_video, emit, cancelled)
-
-    def send_video(self, video: Path, emit: Callable[[AppEvent], None], cancelled: Event):
+    def send_video(self, video: Path, user_id: str, captured_at: datetime,
+                   emit: Callable[[ServiceEvent], None], cancelled: Event):
         self._check_cancelled(cancelled)
+        if not user_id.strip():
+            raise ValueError("利用者を選択してください。")
+        if captured_at.utcoffset() is None:
+            raise ValueError("撮影日時には時差を指定してください。")
         video = video.resolve()
         if not video.is_file():
             raise ValueError(f"動画が見つかりません：{video}")
@@ -59,15 +81,44 @@ class VideoService:
             emit(AppEvent("status", "レスポンス待ち"))
             emit(AppEvent("log", "送信しました。サーバのレスポンスを待っています。"))
 
-        response = self.client.analyze(video, waiting)
+        response = self.client.analyze(video, user_id, captured_at, waiting)
+        self._log_response(response, emit)
+        if not response.ok:
+            emit(AppEvent("status", f"失敗（HTTP {response.status_code}）"))
+            emit(AppEvent("log", "送信に失敗しました。上のレスポンス本文を確認してください。"))
+            return
+        try:
+            payload = json.loads(response.body)
+        except (ValueError, RecursionError):
+            payload = None
+        measurement = payload.get("measurement") if isinstance(payload, dict) else None
+        if isinstance(measurement, dict) and measurement.get("measurement_id"):
+            emit(AppEvent("status", "測定を保存しました"))
+        elif isinstance(payload, dict) and payload.get("status") in ("failed", "partial"):
+            emit(AppEvent("status", "測定は保存されませんでした"))
+        else:
+            emit(AppEvent("status", "受信完了（保存結果は応答を確認）"))
+
+    @staticmethod
+    def _log_response(response: ApiResponse, emit: Callable[[ServiceEvent], None]):
         emit(AppEvent("log", f"レスポンスを受信しました（HTTP {response.status_code}）。"))
         if response.analysis_mode:
             emit(AppEvent("log", f"サーバの分析モード：{response.analysis_mode}"))
         # Keep the original text, including null, unknown fields and HTTP error bodies.
         emit(AppEvent("response", response.body))
-        success = 200 <= response.status_code < 300
-        emit(AppEvent("status", "受信完了" if success else f"失敗（HTTP {response.status_code}）"))
-        emit(AppEvent("log", "処理が完了しました。" if success else "送信に失敗しました。上のレスポンス本文を確認してください。"))
+
+    def _resource(self, response: ApiResponse, emit: Callable[[ServiceEvent], None],
+                  operation: str) -> dict:
+        self._log_response(response, emit)
+        if not response.ok:
+            raise ValueError(f"{operation}に失敗しました（HTTP {response.status_code}）。")
+        try:
+            payload = json.loads(response.body)
+        except (ValueError, RecursionError):
+            payload = None
+        if not isinstance(payload, dict):
+            raise ValueError(f"{operation}の応答形式が正しくありません。")
+        return payload
 
     @staticmethod
     def _check_cancelled(cancelled: Event):

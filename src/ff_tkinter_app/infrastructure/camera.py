@@ -1,5 +1,6 @@
 """Record without a preview. Sampling uses elapsed time, not frame count."""
 
+from datetime import datetime
 import math
 from pathlib import Path
 import sys
@@ -7,7 +8,7 @@ import time
 from threading import Event
 from typing import Callable
 
-from ..application.ports import OperationCancelled
+from ..application.ports import OperationCancelled, RecordedVideo
 
 
 class OpenCvRecorder:
@@ -17,7 +18,7 @@ class OpenCvRecorder:
         self.camera_index = camera_index
 
     def record(self, destination: Path, duration_seconds: int,
-               on_remaining: Callable[[int], None], cancelled: Event) -> Path:
+               on_remaining: Callable[[int], None], cancelled: Event) -> RecordedVideo:
         if cancelled.is_set():
             raise OperationCancelled()
         # File upload can still be used when a camera/dependency is unavailable.
@@ -40,6 +41,7 @@ class OpenCvRecorder:
             ok, frame = capture.read()
             if not ok or frame is None:
                 raise RuntimeError("カメラから映像を取得できません。")
+            captured_at = datetime.now().astimezone()
             height, width = frame.shape[:2]
             writer = cv2.VideoWriter(str(destination), cv2.VideoWriter_fourcc(*"mp4v"),
                                      self.FPS, (width, height))
@@ -77,7 +79,7 @@ class OpenCvRecorder:
             if not destination.is_file() or destination.stat().st_size == 0:
                 raise RuntimeError("動画を保存できませんでした。")
             completed = True
-            return destination
+            return RecordedVideo(destination, captured_at)
         finally:
             if writer is not None:
                 writer.release()
