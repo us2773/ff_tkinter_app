@@ -6,14 +6,22 @@
 
 Python 3.11以上とTkinterを用意します。アプリで撮影する場合はカメラも用意します。既存の動画ファイルで動作を確認する場合は、ファイル選択から進めます。
 
-**実行場所**は、クライアントの `ff_tkinter_app` フォルダです。初回に実行します。すでに `config.local.toml` がある場合はそのファイルを使います。
+**実行場所**は、クライアントの `ff_tkinter_app` フォルダです。`.venv` がまだない場合は作成します。
 
 ```powershell
 python -m venv .venv
+```
+
+仮想環境にアプリと依存パッケージをインストールします。
+
+```powershell
 .\.venv\Scripts\python.exe -m pip install -e .
-if (-not (Test-Path -LiteralPath config.local.toml)) {
-    Copy-Item config.example.toml config.local.toml
-}
+```
+
+`config.local.toml` がまだない場合だけ、設定のひな形をコピーします。
+
+```powershell
+Copy-Item config.example.toml config.local.toml
 ```
 
 ### APIの接続先を設定する
@@ -42,10 +50,15 @@ Tailscaleで別PCから使う場合は、サーバーのGit管理外の `.env` �
 
 ```powershell
 curl.exe --fail-with-body http://127.0.0.1:8000/health
+```
+
+`/health` が `"status":"ok"` を返したら、利用者一覧を確認します。
+
+```powershell
 curl.exe --fail-with-body http://127.0.0.1:8000/v2/users
 ```
 
-`/health` が `"status":"ok"` を返し、`/v2/users` が利用者一覧を返せば接続できています。`users` が空の場合は、次の手順で利用者を登録します。
+`users` が空の場合は、次の手順で利用者を登録します。
 
 別PCからタイムアウトする場合は、サーバーの `fatigue-analysis-kit` フォルダで `docker compose --project-name fatigue-analysis-kit -f compose.api.yaml ps api` を実行し、`PORTS` 欄の公開アドレスを確認します。`127.0.0.1:8000` はサーバー内から接続するためのアドレスです。
 
