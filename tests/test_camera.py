@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from shutil import which
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from ff_tkinter_app.application.ports import OperationCancelled
 from ff_tkinter_app.infrastructure.camera import OpenCvRecorder
+from ff_tkinter_app.infrastructure.video_metadata import read_capture_time
 
 
 class CameraTests(unittest.TestCase):
@@ -37,6 +39,8 @@ class CameraTests(unittest.TestCase):
             CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5,
         )
         self.patches = [patch.dict("sys.modules", {"cv2": self.cv2}),
+                        patch("ff_tkinter_app.infrastructure.camera.which", return_value="ffmpeg"),
+                        patch("ff_tkinter_app.infrastructure.camera.write_capture_time"),
                         patch("ff_tkinter_app.infrastructure.camera.time.monotonic", lambda: self.clock),
                         patch("ff_tkinter_app.infrastructure.camera.time.sleep", self.sleep)]
         for item in self.patches:
@@ -66,6 +70,21 @@ class CameraTests(unittest.TestCase):
         self.capture.release.assert_called_once()
         self.assertEqual(self.destination.read_bytes(), b"finalized-mp4")
 
+    def test_recording_does_not_start_without_ffmpeg(self):
+        with patch("ff_tkinter_app.infrastructure.camera.which", return_value=None), \
+             self.assertRaisesRegex(RuntimeError, "FFmpeg"):
+            OpenCvRecorder(0).record(self.destination, 10, lambda _: None, Event())
+        self.cv2.VideoCapture.assert_not_called()
+        self.assertFalse(self.destination.exists())
+
+    def test_tagging_failure_keeps_the_completed_recording(self):
+        with patch("ff_tkinter_app.infrastructure.camera.write_capture_time",
+                   side_effect=RuntimeError("metadata failed")), \
+             self.assertRaisesRegex(RuntimeError, "metadata failed"):
+            OpenCvRecorder(0).record(self.destination, 1, lambda _: None, Event())
+        self.assertEqual(self.destination.read_bytes(), b"finalized-mp4")
+        self.capture.release.assert_called_once()
+
     def test_capture_failure_removes_incomplete_video_and_releases_camera(self):
         self.capture.read.side_effect = [(True, self.frame), (False, None)]
         with self.assertRaisesRegex(RuntimeError, "撮影中"):
@@ -90,7 +109,9 @@ class CameraTests(unittest.TestCase):
 
 
 class EncoderTests(unittest.TestCase):
-    def test_real_encoder_creates_ten_second_decodable_mp4(self):
+    def test_real_encoder_creates_ten_second_decodable_mp4_with_capture_time(self):
+        if not (which("ffmpeg") and which("ffprobe")):
+            self.skipTest("FFmpeg and ffprobe are required for the MP4 round trip")
         try:
             import cv2
             import numpy as np
@@ -114,7 +135,8 @@ class EncoderTests(unittest.TestCase):
             with patch.object(cv2, "VideoCapture", return_value=capture), \
                  patch("ff_tkinter_app.infrastructure.camera.time.monotonic", lambda: clock[0]), \
                  patch("ff_tkinter_app.infrastructure.camera.time.sleep", sleep):
-                OpenCvRecorder(0).record(destination, 10, lambda _: None, Event())
+                result = OpenCvRecorder(0).record(destination, 10, lambda _: None, Event())
+            self.assertEqual(read_capture_time(destination).isoformat(), result.captured_at.isoformat())
             decoder = cv2.VideoCapture(str(destination))
             try:
                 self.assertTrue(decoder.isOpened())

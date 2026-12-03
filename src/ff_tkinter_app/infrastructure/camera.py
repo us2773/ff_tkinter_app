@@ -3,12 +3,14 @@
 from datetime import datetime
 import math
 from pathlib import Path
+from shutil import which
 import sys
 import time
 from threading import Event
 from typing import Callable
 
 from ..application.ports import OperationCancelled, RecordedVideo
+from .video_metadata import write_capture_time
 
 
 class OpenCvRecorder:
@@ -21,6 +23,9 @@ class OpenCvRecorder:
                on_remaining: Callable[[int], None], cancelled: Event) -> RecordedVideo:
         if cancelled.is_set():
             raise OperationCancelled()
+        ffmpeg = which("ffmpeg")
+        if ffmpeg is None:
+            raise RuntimeError("撮影日時を動画に記録するため、FFmpegをインストールしてPATHを通してください。")
         # File upload can still be used when a camera/dependency is unavailable.
         try:
             import cv2
@@ -79,7 +84,6 @@ class OpenCvRecorder:
             if not destination.is_file() or destination.stat().st_size == 0:
                 raise RuntimeError("動画を保存できませんでした。")
             completed = True
-            return RecordedVideo(destination, captured_at)
         finally:
             if writer is not None:
                 writer.release()
@@ -87,3 +91,5 @@ class OpenCvRecorder:
                 capture.release()
             if not completed:
                 destination.unlink(missing_ok=True)
+        write_capture_time(destination, captured_at, ffmpeg)
+        return RecordedVideo(destination, captured_at)
