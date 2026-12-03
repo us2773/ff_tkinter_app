@@ -1,6 +1,7 @@
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+import json
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
@@ -36,6 +37,8 @@ class ClientIntegrationTests(unittest.TestCase):
                 test.received.update(path=self.path, headers=self.headers,
                                      data=self.rfile.read(int(self.headers["Content-Length"])))
                 self.respond()
+
+            do_PUT = do_POST
 
             def respond(self):
                 encoded = test.body.encode("utf-8")
@@ -109,6 +112,19 @@ class ClientIntegrationTests(unittest.TestCase):
         response = self.client.list_users()
         self.assertEqual(self.received["path"], "/v2/users")
         self.assertEqual((response.status_code, response.body), (200, self.body))
+
+    def test_history_and_baseline_encode_user_path_and_json(self):
+        self.body = '{"measurements":[],"baseline_measurement_id":null}'
+        response = self.client.get_history(USER_ID)
+        self.assertEqual(self.received["path"], "/v2/users/demo%20%2B%20A/measurements")
+        self.assertEqual((response.status_code, response.body), (200, self.body))
+        self.status_code = 404
+        self.body = '{"error":{"code":"MEASUREMENT_NOT_FOUND"}}'
+        response = self.client.set_baseline(USER_ID, "measurement-1")
+        self.assertEqual(self.received["path"], "/v2/users/demo%20%2B%20A/baseline")
+        self.assertEqual(self.received["headers"]["Content-Type"], "application/json")
+        self.assertEqual(json.loads(self.received["data"]), {"measurement_id": "measurement-1"})
+        self.assertEqual((response.status_code, response.body), (404, self.body))
 
 
 class ClientWireTests(unittest.TestCase):

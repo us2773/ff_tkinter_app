@@ -9,8 +9,11 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 from typing import Callable
 
-from ..application.ports import AppEvent, OperationCancelled, ServiceEvent, UsersLoaded
+from ..application.ports import (
+    AppEvent, BaselineChanged, HistoryLoaded, OperationCancelled, ServiceEvent, UsersLoaded,
+)
 from ..application.service import VideoService
+from .history import HistoryWindow
 
 
 class MainWindow:
@@ -21,6 +24,7 @@ class MainWindow:
         self.cancelled = Event()
         self.busy = False
         self.closing = False
+        self.history: HistoryWindow | None = None
         root.title("疲労分析クライアント")
         root.geometry("800x580")
         root.minsize(650, 400)
@@ -47,6 +51,7 @@ class MainWindow:
             ttk.Button(actions, text="撮影して送信（10秒）", command=self._record_video),
             ttk.Button(actions, text="ファイルを選ぶ", command=self._select_video),
             ttk.Button(actions, text="サンプル動画を送信", command=lambda: self._send_file(service.sample_video)),
+            ttk.Button(actions, text="履歴を開く", command=self._load_history),
         ]
         for column, button in enumerate(self.buttons):
             button.grid(row=0, column=column, padx=(0, 8))
@@ -81,6 +86,7 @@ class MainWindow:
     def _record_video(self):
         user_id = self.selected_user.get()
         if user_id:
+            self._close_history()
             self._start(lambda emit, cancelled: self.service.record_and_send(user_id, emit, cancelled))
 
     def _send_file(self, video: Path):
@@ -103,6 +109,7 @@ class MainWindow:
                 messagebox.showerror("撮影日時を確認してください", "日時と時差を入力してください。", parent=self.root)
                 continue
             break
+        self._close_history()
         self._start(lambda emit, cancelled: self.service.send_video(video, user_id, captured_at, emit, cancelled))
 
     def _show_users(self, event: UsersLoaded):
@@ -111,14 +118,40 @@ class MainWindow:
         self.user_buttons.clear()
         if self.selected_user.get() not in {user.user_id for user in event.users}:
             self.selected_user.set("")
+            self._close_history()
         for index, user in enumerate(event.users):
             button = ttk.Radiobutton(
                 self.user_choices, text=user.name, value=user.user_id,
-                variable=self.selected_user, command=self._update_controls,
+                variable=self.selected_user, command=self._choose_user,
             )
             row, column = divmod(index, 3)
             button.grid(row=row, column=column, sticky="w", padx=(0, 12))
             self.user_buttons.append(button)
+
+    def _choose_user(self):
+        if self.history is not None and self.history.user_id != self.selected_user.get():
+            self._close_history()
+        self._update_controls()
+
+    def _load_history(self):
+        user_id = self.selected_user.get()
+        if user_id:
+            self._start(lambda emit, cancelled: self.service.load_history(user_id, emit, cancelled))
+
+    def _show_history(self, event: HistoryLoaded):
+        if self.history is None:
+            self.history = HistoryWindow(self.root, event, self._set_baseline, self._close_history)
+        else:
+            self.history.show_history(event)
+        self.history.set_busy(self.busy)
+
+    def _set_baseline(self, user_id: str, measurement_id: str):
+        self._start(lambda emit, cancelled: self.service.set_baseline(user_id, measurement_id, emit, cancelled))
+
+    def _close_history(self):
+        if self.history is not None:
+            self.history.window.destroy()
+            self.history = None
 
     def _update_controls(self):
         ready = not self.busy and not self.closing
@@ -126,6 +159,8 @@ class MainWindow:
             button.state(["!disabled" if ready else "disabled"])
         for button in self.buttons:
             button.state(["!disabled" if ready and self.selected_user.get() else "disabled"])
+        if self.history is not None:
+            self.history.set_busy(not ready)
 
     def _start(self, action: Callable):
         if self.busy or self.closing:
@@ -158,6 +193,12 @@ class MainWindow:
                 if isinstance(event, UsersLoaded):
                     if not self.closing:
                         self._show_users(event)
+                elif isinstance(event, HistoryLoaded):
+                    if not self.closing and event.user_id == self.selected_user.get():
+                        self._show_history(event)
+                elif isinstance(event, BaselineChanged):
+                    if self.history is not None and self.history.user_id == event.user_id:
+                        self.history.mark_baseline(event.measurement_id)
                 elif event.kind == "finished":
                     self.busy = False
                     self._update_controls()

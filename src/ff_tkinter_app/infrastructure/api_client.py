@@ -2,10 +2,11 @@
 
 from datetime import datetime
 import http.client
+import json
 import os
 from pathlib import Path
 from typing import BinaryIO, Callable
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from ..application.ports import ApiResponse
 
@@ -19,6 +20,16 @@ class HttpAnalysisClient:
 
     def list_users(self) -> ApiResponse:
         return self._request("GET", "/v2/users")
+
+    def get_history(self, user_id: str) -> ApiResponse:
+        return self._request("GET", f"/v2/users/{quote(user_id, safe='')}/measurements")
+
+    def set_baseline(self, user_id: str, measurement_id: str) -> ApiResponse:
+        return self._request(
+            "PUT", f"/v2/users/{quote(user_id, safe='')}/baseline",
+            body=json.dumps({"measurement_id": measurement_id}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
 
     def analyze(self, video: Path, user_id: str, captured_at: datetime,
                 on_waiting: Callable[[], None]) -> ApiResponse:

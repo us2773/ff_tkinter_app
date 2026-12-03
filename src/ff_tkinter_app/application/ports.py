@@ -43,7 +43,26 @@ class UsersLoaded:
     users: tuple[UserIdentity, ...]
 
 
-ServiceEvent = AppEvent | UsersLoaded
+@dataclass(frozen=True)
+class MeasurementSummary:
+    measurement_id: str
+    captured_at: datetime
+
+
+@dataclass(frozen=True)
+class HistoryLoaded:
+    user_id: str
+    measurements: tuple[MeasurementSummary, ...]
+    baseline_measurement_id: str | None
+
+
+@dataclass(frozen=True)
+class BaselineChanged:
+    user_id: str
+    measurement_id: str
+
+
+ServiceEvent = AppEvent | UsersLoaded | HistoryLoaded | BaselineChanged
 
 
 class Recorder(Protocol):
@@ -56,3 +75,7 @@ class AnalysisClient(Protocol):
 
     def analyze(self, video: Path, user_id: str, captured_at: datetime,
                 on_waiting: Callable[[], None]) -> ApiResponse: ...
+
+    def get_history(self, user_id: str) -> ApiResponse: ...
+
+    def set_baseline(self, user_id: str, measurement_id: str) -> ApiResponse: ...

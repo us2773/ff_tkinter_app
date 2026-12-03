@@ -6,7 +6,9 @@ import tkinter as tk
 import unittest
 from unittest.mock import Mock, patch
 
-from ff_tkinter_app.application.ports import AppEvent, UserIdentity, UsersLoaded
+from ff_tkinter_app.application.ports import (
+    AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary, UserIdentity, UsersLoaded,
+)
 from ff_tkinter_app.presentation.window import MainWindow
 
 
@@ -91,6 +93,38 @@ class WindowTests(unittest.TestCase):
         self.choose_user(1)
         self.assertEqual(self.window.selected_user.get(), "b")
         self.assertTrue(all(not button.instate(["disabled"]) for button in self.window.buttons))
+
+    def test_history_selection_baseline_update_and_switching_user(self):
+        self.choose_user()
+        rows = (
+            MeasurementSummary("new", datetime.fromisoformat("2026-12-03T00:00:00Z")),
+            MeasurementSummary("old", datetime.fromisoformat("2026-12-02T00:00:00Z")),
+        )
+        self.service.load_history.side_effect = lambda user_id, emit, _: emit(HistoryLoaded(user_id, rows, "old"))
+        self.service.set_baseline.side_effect = (
+            lambda user_id, measurement_id, emit, _: emit(BaselineChanged(user_id, measurement_id))
+        )
+        self.window.buttons[3].invoke()
+        self.pump_until_idle()
+        history = self.window.history
+        self.assertEqual(history.rows.selection(), ("new",))
+        self.assertEqual(history.rows.set("old", "baseline"), "基準")
+        history.set_baseline_button.invoke()
+        self.pump_until_idle()
+        self.assertEqual(self.service.set_baseline.call_args.args[:2], ("a", "new"))
+        self.assertEqual(history.rows.set("old", "baseline"), "")
+        self.assertEqual(history.rows.set("new", "baseline"), "基準")
+        self.assertTrue(history.set_baseline_button.instate(["disabled"]))
+        self.choose_user(1)
+        self.assertIsNone(self.window.history)
+
+    def test_empty_history_does_not_offer_baseline(self):
+        self.choose_user()
+        self.service.load_history.side_effect = lambda user_id, emit, _: emit(HistoryLoaded(user_id, (), None))
+        self.window.buttons[3].invoke()
+        self.pump_until_idle()
+        self.assertEqual(self.window.history.rows.get_children(), ())
+        self.assertTrue(self.window.history.set_baseline_button.instate(["disabled"]))
 
     def test_failure_is_logged_and_buttons_are_restored(self):
         self.choose_user()

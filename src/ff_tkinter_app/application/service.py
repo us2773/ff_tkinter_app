@@ -8,8 +8,8 @@ from typing import Callable
 from uuid import uuid4
 
 from .ports import (
-    AnalysisClient, ApiResponse, AppEvent, OperationCancelled, Recorder, ServiceEvent,
-    UserIdentity, UsersLoaded,
+    AnalysisClient, ApiResponse, AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary,
+    OperationCancelled, Recorder, ServiceEvent, UserIdentity, UsersLoaded,
 )
 
 
@@ -39,6 +39,40 @@ class VideoService:
             raise ValueError("利用者一覧の応答形式が正しくありません。") from exc
         emit(UsersLoaded(users))
         emit(AppEvent("status", "利用者を選択してください" if users else "利用者が登録されていません"))
+
+    def load_history(self, user_id: str, emit: Callable[[ServiceEvent], None], cancelled: Event):
+        self._check_cancelled(cancelled)
+        emit(AppEvent("status", "測定履歴を取得中"))
+        payload = self._resource(self.client.get_history(user_id), emit, "測定履歴の取得")
+        try:
+            rows = payload["measurements"]
+            baseline = payload["baseline_measurement_id"]
+            if not isinstance(rows, list):
+                raise ValueError()
+            measurements = tuple(
+                MeasurementSummary(row["measurement_id"], datetime.fromisoformat(row["captured_at"]))
+                for row in rows
+            )
+            if any(not isinstance(row.measurement_id, str) or not row.measurement_id
+                   or row.captured_at.utcoffset() is None for row in measurements):
+                raise ValueError()
+            ids = {row.measurement_id for row in measurements}
+            if len(ids) != len(measurements) or (baseline is not None and baseline not in ids):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("測定履歴の応答形式が正しくありません。") from exc
+        emit(HistoryLoaded(user_id, measurements, baseline))
+        emit(AppEvent("status", "測定履歴を取得しました"))
+
+    def set_baseline(self, user_id: str, measurement_id: str,
+                     emit: Callable[[ServiceEvent], None], cancelled: Event):
+        self._check_cancelled(cancelled)
+        emit(AppEvent("status", "基準表情を設定中"))
+        payload = self._resource(self.client.set_baseline(user_id, measurement_id), emit, "基準表情の設定")
+        if payload.get("measurement_id") != measurement_id:
+            raise ValueError("基準表情の応答を確認できませんでした。履歴を開き直してください。")
+        emit(BaselineChanged(user_id, measurement_id))
+        emit(AppEvent("status", "基準表情を設定しました"))
 
     def record_and_send(self, user_id: str, emit: Callable[[ServiceEvent], None], cancelled: Event):
         self._check_cancelled(cancelled)

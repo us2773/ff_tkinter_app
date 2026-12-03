@@ -5,7 +5,10 @@ from threading import Event
 import unittest
 from unittest.mock import Mock
 
-from ff_tkinter_app.application.ports import ApiResponse, OperationCancelled, RecordedVideo, UserIdentity, UsersLoaded
+from ff_tkinter_app.application.ports import (
+    ApiResponse, BaselineChanged, HistoryLoaded, MeasurementSummary, OperationCancelled,
+    RecordedVideo, UserIdentity, UsersLoaded,
+)
 from ff_tkinter_app.application.service import VideoService
 
 
@@ -35,6 +38,29 @@ class ServiceTests(unittest.TestCase):
         self.client.list_users.return_value = ApiResponse(200, '{"users":[{"user_id":"a","name":"利用者A"}]}')
         self.service.load_users(self.events.append, self.cancelled)
         self.assertIn(UsersLoaded((UserIdentity("a", "利用者A"),)), self.events)
+
+    def test_history_maps_timestamp_and_baseline(self):
+        self.client.get_history.return_value = ApiResponse(200, """{
+            "measurements":[{"measurement_id":"saved","captured_at":"2026-12-03T00:00:00Z"}],
+            "baseline_measurement_id":"saved"
+        }""")
+        self.service.load_history("a", self.events.append, self.cancelled)
+        self.client.get_history.assert_called_once_with("a")
+        self.assertIn(HistoryLoaded("a", (MeasurementSummary("saved", self.captured_at),), "saved"), self.events)
+
+    def test_baseline_only_changes_after_successful_matching_response(self):
+        self.client.set_baseline.side_effect = [
+            ApiResponse(404, '{"error":{"code":"MEASUREMENT_NOT_FOUND"}}'),
+            ApiResponse(200, '{"measurement_id":"other"}'),
+            ApiResponse(200, '{"measurement_id":"saved"}'),
+        ]
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                self.service.set_baseline("a", "saved", self.events.append, self.cancelled)
+            self.assertFalse(any(isinstance(event, BaselineChanged) for event in self.events))
+
+        self.service.set_baseline("a", "saved", self.events.append, self.cancelled)
+        self.assertIn(BaselineChanged("a", "saved"), self.events)
 
     def test_record_ten_seconds_then_upload_closed_file(self):
         steps = []
