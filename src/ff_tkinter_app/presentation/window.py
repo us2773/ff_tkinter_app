@@ -10,10 +10,12 @@ from tkinter.scrolledtext import ScrolledText
 from typing import Callable
 
 from ..application.ports import (
-    AppEvent, BaselineChanged, HistoryLoaded, OperationCancelled, ServiceEvent, UsersLoaded,
+    AppEvent, BaselineChanged, HistoryLoaded, OperationCancelled, RegistrationIssue,
+    ServiceEvent, UserRegistered, UsersLoaded,
 )
 from ..application.service import VideoService
 from .history import HistoryWindow
+from .registration import RegistrationWindow
 
 
 class MainWindow:
@@ -25,6 +27,8 @@ class MainWindow:
         self.busy = False
         self.closing = False
         self.history: HistoryWindow | None = None
+        self.registration: RegistrationWindow | None = None
+        self.pending_user_id: str | None = None
         root.title("疲労分析クライアント")
         root.geometry("800x580")
         root.minsize(650, 400)
@@ -45,6 +49,8 @@ class MainWindow:
             users, text="一覧を更新", command=lambda: self._start(service.load_users),
         )
         self.reload_users.grid(row=0, column=1, sticky="ne")
+        self.add_user = ttk.Button(users, text="利用者を登録", command=self._show_registration)
+        self.add_user.grid(row=0, column=2, sticky="ne", padx=(8, 0))
         actions = ttk.Frame(content)
         actions.grid(row=1, column=0, sticky="w", pady=(0, 12))
         self.buttons = [
@@ -116,17 +122,63 @@ class MainWindow:
         for button in self.user_buttons:
             button.destroy()
         self.user_buttons.clear()
-        if self.selected_user.get() not in {user.user_id for user in event.users}:
+        ids = {user.user_id for user in event.users}
+        if self.pending_user_id in ids:
+            self.selected_user.set(self.pending_user_id)
+            self.pending_user_id = None
+            self._close_history()
+        elif self.selected_user.get() not in ids:
             self.selected_user.set("")
             self._close_history()
+        names = [user.name for user in event.users]
         for index, user in enumerate(event.users):
             button = ttk.Radiobutton(
-                self.user_choices, text=user.name, value=user.user_id,
+                self.user_choices, text=f"{user.name} ({user.user_id})" if names.count(user.name) > 1 else user.name,
+                value=user.user_id,
                 variable=self.selected_user, command=self._choose_user,
             )
             row, column = divmod(index, 3)
             button.grid(row=row, column=column, sticky="w", padx=(0, 12))
             self.user_buttons.append(button)
+
+    def _show_registration(self):
+        if not self.busy and not self.closing and self.registration is None:
+            self.registration = RegistrationWindow(
+                self.root, self._register_user, self._use_existing_user, self._cancel_registration,
+            )
+            self._update_controls()
+
+    def _close_registration(self):
+        self.registration.destroy()
+        self.registration = None
+
+    def _cancel_registration(self):
+        if not self.busy:
+            self._close_registration()
+            self._update_controls()
+
+    def _use_existing_user(self):
+        if not self.busy:
+            self._close_registration()
+            self._start(self.service.load_users)
+
+    def _register_user(self, name, allow_duplicate):
+        name = name.strip()
+        if not 1 <= len(name) <= 100:
+            self.registration.show_issue("表示名を1〜100文字で入力してください。")
+            return
+        self.registration.show_issue("登録しています。")
+
+        def register(emit, cancelled):
+            try:
+                self.service.register_user(name, allow_duplicate, emit, cancelled)
+            except OperationCancelled:
+                raise
+            except Exception as exc:
+                emit(RegistrationIssue(str(exc)))
+                raise
+
+        self._start(register)
 
     def _choose_user(self):
         if self.history is not None and self.history.user_id != self.selected_user.get():
@@ -154,13 +206,15 @@ class MainWindow:
             self.history = None
 
     def _update_controls(self):
-        ready = not self.busy and not self.closing
-        for button in [self.reload_users, *self.user_buttons]:
+        ready = not self.busy and not self.closing and self.registration is None
+        for button in [self.reload_users, self.add_user, *self.user_buttons]:
             button.state(["!disabled" if ready else "disabled"])
         for button in self.buttons:
             button.state(["!disabled" if ready and self.selected_user.get() else "disabled"])
         if self.history is not None:
             self.history.set_busy(not ready)
+        if self.registration is not None:
+            self.registration.set_busy(self.busy or self.closing)
 
     def _start(self, action: Callable):
         if self.busy or self.closing:
@@ -193,6 +247,13 @@ class MainWindow:
                 if isinstance(event, UsersLoaded):
                     if not self.closing:
                         self._show_users(event)
+                elif isinstance(event, UserRegistered):
+                    self.pending_user_id = event.user_id
+                    if self.registration is not None:
+                        self._close_registration()
+                elif isinstance(event, RegistrationIssue):
+                    if self.registration is not None and not self.closing:
+                        self.registration.show_issue(event.message, event.duplicate)
                 elif isinstance(event, HistoryLoaded):
                     if not self.closing and event.user_id == self.selected_user.get():
                         self._show_history(event)
@@ -243,4 +304,6 @@ class MainWindow:
 
     def _destroy(self):
         self.root.after_cancel(self.poll_id)
+        if self.registration is not None:
+            self._close_registration()
         self.root.destroy()

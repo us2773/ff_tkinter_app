@@ -51,7 +51,11 @@ curl.exe --fail-with-body http://127.0.0.1:8000/v2/users
 
 ### 利用者を登録する
 
-利用者はサーバーで登録し、Tkinterの一覧から選びます。実分析APIをDocker Composeで起動している場合は、APIの起動後に、**サーバーの `fatigue-analysis-kit` フォルダ**で次を実行します。
+登録APIを含むサーバーの `feat/user-registration` を使います。Tkinterの「利用者を登録」を押し、表示名を入力して「登録」を押します。サーバーが利用者IDを発行します。登録後は一覧を再取得し、新しい利用者を選択します。登録と一覧取得のHTTPステータスや応答本文は、メイン画面のログで確認できます。
+
+同じ表示名がある場合は「既存の利用者を使う」を押して一覧から選ぶか、別人として「別の利用者として登録」を押します。同じ表示名の利用者は、一覧ではIDも表示されます。
+
+管理者が利用者IDを指定して登録する場合は、実分析APIの起動後に、**サーバーの `fatigue-analysis-kit` フォルダ**で次を実行します。
 
 ```powershell
 docker compose --env-file .env --project-name fatigue-analysis-kit -f compose.yaml -f compose.api.yaml -f compose.real.yaml exec -T api python -m fatigue_analysis_api.measurements v2-test '動作確認用'
@@ -95,6 +99,7 @@ docker compose --env-file .env --project-name fatigue-analysis-kit -f compose.ya
 | 操作 | リクエスト |
 | --- | --- |
 | 利用者一覧 | `GET /v2/users` |
+| 利用者登録 | `POST /v2/users`。表示名を送り、発行された利用者IDを取得 |
 | 動画送信 | `POST /v2/analyses`。クエリに `pipeline=daily`、`user_id`、`captured_at` を指定し、本文に動画バイナリを送信 |
 | 測定履歴 | `GET /v2/users/{user_id}/measurements` |
 | 基準表情の設定 | `PUT /v2/users/{user_id}/baseline`。JSON本文に `measurement_id` を指定 |

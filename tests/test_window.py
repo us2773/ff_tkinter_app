@@ -1,4 +1,5 @@
 from datetime import datetime
+import gc
 from pathlib import Path
 import threading
 import time
@@ -7,13 +8,16 @@ import unittest
 from unittest.mock import Mock, patch
 
 from ff_tkinter_app.application.ports import (
-    AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary, UserIdentity, UsersLoaded,
+    AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary, RegistrationIssue,
+    UserIdentity, UserRegistered, UsersLoaded,
 )
 from ff_tkinter_app.presentation.window import MainWindow
 
 
 class WindowTests(unittest.TestCase):
     def setUp(self):
+        # Collect Tcl objects left by previous tests on the Tk thread.
+        gc.collect()
         try:
             self.root = tk.Tk()
         except tk.TclError as exc:
@@ -93,6 +97,30 @@ class WindowTests(unittest.TestCase):
         self.choose_user(1)
         self.assertEqual(self.window.selected_user.get(), "b")
         self.assertTrue(all(not button.instate(["disabled"]) for button in self.window.buttons))
+
+    def test_registration_keeps_name_on_duplicate_then_selects_created_id(self):
+        def register(name, allow_duplicate, emit, _):
+            if not allow_duplicate:
+                emit(RegistrationIssue("同じ表示名の利用者がいます。", duplicate=True))
+                return
+            emit(AppEvent("log", "利用者の登録に成功しました。"))
+            emit(UserRegistered("new-id"))
+            emit(UsersLoaded((UserIdentity("a", name), UserIdentity("new-id", name))))
+
+        self.service.register_user.side_effect = register
+        self.window.add_user.invoke()
+        form = self.window.registration
+        form.name.set("利用者A")
+        form.submit.invoke()
+        self.pump_until_idle()
+        self.assertEqual(form.name.get(), "利用者A")
+        self.assertEqual(form.submit.cget("text"), "別の利用者として登録")
+        form.submit.invoke()
+        self.pump_until_idle()
+        self.assertIsNone(self.window.registration)
+        self.assertEqual(self.window.selected_user.get(), "new-id")
+        self.assertIn("利用者の登録に成功しました。", self.window.output.get("1.0", "end"))
+        self.assertNotEqual(self.window.user_buttons[0].cget("text"), self.window.user_buttons[1].cget("text"))
 
     def test_history_selection_baseline_update_and_switching_user(self):
         self.choose_user()

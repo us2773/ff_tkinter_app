@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import Mock
 
 from ff_tkinter_app.application.ports import (
-    ApiResponse, BaselineChanged, HistoryLoaded, MeasurementSummary, OperationCancelled,
-    RecordedVideo, UserIdentity, UsersLoaded,
+    ApiResponse, AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary, OperationCancelled,
+    RecordedVideo, RegistrationIssue, UserIdentity, UserRegistered, UsersLoaded,
 )
 from ff_tkinter_app.application.service import VideoService
 
@@ -27,6 +27,28 @@ class ServiceTests(unittest.TestCase):
         self.client.analyze.side_effect = lambda path, user, captured_at, waiting: (waiting(), self.response)[1]
         self.service = VideoService(self.recorder, self.client, self.directory, self.video)
         self.captured_at = datetime.fromisoformat("2026-12-03T09:00:00+09:00")
+
+    def test_register_user_logs_both_responses_and_refreshes_users(self):
+        created = '{"user_id":"new-id","name":"利用者"}'
+        directory = '{"users":[' + created + ']}'
+        self.client.register_user.return_value = ApiResponse(201, created)
+        self.client.list_users.return_value = ApiResponse(200, directory)
+
+        self.service.register_user("利用者", False, self.events.append, self.cancelled)
+
+        self.client.register_user.assert_called_once_with("利用者", False)
+        self.client.list_users.assert_called_once_with()
+        self.assertIn(UserRegistered("new-id"), self.events)
+        self.assertIn(UsersLoaded((UserIdentity("new-id", "利用者"),)), self.events)
+        self.assertEqual([event.text for event in self.events if isinstance(event, AppEvent)
+                          and event.kind == "response"], [created, directory])
+
+    def test_duplicate_does_not_refresh_or_register_again(self):
+        self.client.register_user.return_value = ApiResponse(409, '{"error":{"code":"USER_NAME_EXISTS"}}')
+        self.service.register_user("利用者", False, self.events.append, self.cancelled)
+        self.client.register_user.assert_called_once()
+        self.client.list_users.assert_not_called()
+        self.assertTrue(any(isinstance(event, RegistrationIssue) and event.duplicate for event in self.events))
 
     def test_file_upload_passes_user_and_capture_time(self):
         self.service.send_video(self.video, "a", self.captured_at, self.events.append, self.cancelled)

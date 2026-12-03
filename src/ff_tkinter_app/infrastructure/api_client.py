@@ -21,6 +21,13 @@ class HttpAnalysisClient:
     def list_users(self) -> ApiResponse:
         return self._request("GET", "/v2/users")
 
+    def register_user(self, name: str, allow_duplicate: bool) -> ApiResponse:
+        return self._request(
+            "POST", "/v2/users",
+            body=json.dumps({"name": name, "allow_duplicate": allow_duplicate}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+
     def get_history(self, user_id: str) -> ApiResponse:
         return self._request("GET", f"/v2/users/{quote(user_id, safe='')}/measurements")
 

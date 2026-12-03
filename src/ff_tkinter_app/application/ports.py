@@ -44,6 +44,17 @@ class UsersLoaded:
 
 
 @dataclass(frozen=True)
+class UserRegistered:
+    user_id: str
+
+
+@dataclass(frozen=True)
+class RegistrationIssue:
+    message: str
+    duplicate: bool = False
+
+
+@dataclass(frozen=True)
 class MeasurementSummary:
     measurement_id: str
     captured_at: datetime
@@ -62,7 +73,7 @@ class BaselineChanged:
     measurement_id: str
 
 
-ServiceEvent = AppEvent | UsersLoaded | HistoryLoaded | BaselineChanged
+ServiceEvent = AppEvent | UsersLoaded | UserRegistered | RegistrationIssue | HistoryLoaded | BaselineChanged
 
 
 class Recorder(Protocol):
@@ -72,6 +83,8 @@ class Recorder(Protocol):
 
 class AnalysisClient(Protocol):
     def list_users(self) -> ApiResponse: ...
+
+    def register_user(self, name: str, allow_duplicate: bool) -> ApiResponse: ...
 
     def analyze(self, video: Path, user_id: str, captured_at: datetime,
                 on_waiting: Callable[[], None]) -> ApiResponse: ...

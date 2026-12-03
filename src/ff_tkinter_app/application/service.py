@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from .ports import (
     AnalysisClient, ApiResponse, AppEvent, BaselineChanged, HistoryLoaded, MeasurementSummary,
-    OperationCancelled, Recorder, ServiceEvent, UserIdentity, UsersLoaded,
+    OperationCancelled, Recorder, RegistrationIssue, ServiceEvent, UserIdentity, UserRegistered, UsersLoaded,
 )
 
 
@@ -39,6 +39,31 @@ class VideoService:
             raise ValueError("利用者一覧の応答形式が正しくありません。") from exc
         emit(UsersLoaded(users))
         emit(AppEvent("status", "利用者を選択してください" if users else "利用者が登録されていません"))
+
+    def register_user(self, name: str, allow_duplicate: bool,
+                      emit: Callable[[ServiceEvent], None], cancelled: Event):
+        self._check_cancelled(cancelled)
+        emit(AppEvent("status", "利用者を登録中"))
+        emit(AppEvent("log", "サーバーに利用者の登録を依頼しました。"))
+        response = self.client.register_user(name, allow_duplicate)
+        if response.status_code == 409:
+            self._log_response(response, emit)
+            emit(RegistrationIssue("同じ表示名の利用者がいます。", duplicate=True))
+            emit(AppEvent("status", "同じ表示名があります"))
+            return
+        payload = self._resource(response, emit, "利用者の登録")
+        user_id = payload.get("user_id")
+        if response.status_code != 201 or not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("登録結果を確認できませんでした。「一覧を更新」で確認してください。")
+        emit(UserRegistered(user_id))
+        emit(AppEvent("log", "利用者の登録に成功しました。一覧を取得し直します。"))
+        try:
+            self.load_users(emit, cancelled)
+        except OperationCancelled:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"利用者は登録済みです。一覧の再取得に失敗しました。「一覧を更新」で再試行してください。{exc}") from exc
+        emit(AppEvent("status", "利用者を登録しました"))
 
     def load_history(self, user_id: str, emit: Callable[[ServiceEvent], None], cancelled: Event):
         self._check_cancelled(cancelled)
