@@ -46,6 +46,7 @@ class OpenCvRecorder:
             ok, frame = capture.read()
             if not ok or frame is None:
                 raise RuntimeError("カメラから映像を取得できません。")
+            # カメラの起動待ちを撮影時刻に含めず、最初のフレームを取得した時点を記録する。
             captured_at = datetime.now().astimezone()
             height, width = frame.shape[:2]
             writer = cv2.VideoWriter(str(destination), cv2.VideoWriter_fourcc(*"mp4v"),
@@ -91,5 +92,6 @@ class OpenCvRecorder:
                 capture.release()
             if not completed:
                 destination.unlink(missing_ok=True)
+        # ファイル選択で再送するときも、録画直後の送信と同じ日時を読み取れるようにする。
         write_capture_time(destination, captured_at, ffmpeg)
         return RecordedVideo(destination, captured_at)
