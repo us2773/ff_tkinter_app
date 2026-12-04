@@ -15,7 +15,7 @@ class SettingsTests(unittest.TestCase):
         self.config.write_text('[api]\nbase_url="http://100.101.102.103:8000/"\n[files]\nsample_video="data/test.mov"\n', encoding="utf-8")
         settings = load_settings(self.config)
         self.assertEqual(settings.base_url, "http://100.101.102.103:8000")
-        self.assertEqual(settings.sample_video, self.config.parent / "data" / "test.mov")
+        self.assertEqual(settings.sample_video, self.config.parent.resolve() / "data" / "test.mov")
 
     def test_invalid_urls_indices_and_timeouts_are_rejected(self):
         for text in ['[api]\nbase_url="ftp://host"', '[api]\nbase_url="http://host/path"',

@@ -54,7 +54,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_file_upload_passes_user_and_capture_time(self):
         self.service.send_video(self.video, "a", self.captured_at, self.events.append, self.cancelled)
-        self.assertEqual(self.client.analyze.call_args.args[:3], (self.video, "a", self.captured_at))
+        self.assertEqual(self.client.analyze.call_args.args[:3], (self.video.resolve(), "a", self.captured_at))
         self.assertEqual([e.text for e in self.events if e.kind == "response"], [self.response.body])
         self.assertIn("測定は保存されませんでした", [e.text for e in self.events if e.kind == "status"])
         self.read_capture_time.assert_not_called()
@@ -63,7 +63,7 @@ class ServiceTests(unittest.TestCase):
         self.read_capture_time.return_value = self.captured_at
         self.service.send_video(self.video, "a", None, self.events.append, self.cancelled)
         self.read_capture_time.assert_called_once_with(self.video.resolve())
-        self.assertEqual(self.client.analyze.call_args.args[:3], (self.video, "a", self.captured_at))
+        self.assertEqual(self.client.analyze.call_args.args[:3], (self.video.resolve(), "a", self.captured_at))
 
     def test_file_upload_waits_for_manual_input_when_capture_time_is_missing(self):
         result = self.service.send_video(self.video, "a", None, self.events.append, self.cancelled)
