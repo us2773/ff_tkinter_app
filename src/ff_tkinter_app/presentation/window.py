@@ -230,6 +230,7 @@ class MainWindow:
         self.cancelled.clear()
         self._update_controls()
 
+        # 通信・撮影はワーカーで実行し、画面への通知はキューを通す。
         def run():
             completion = AppEvent("finished", "")
             try:
@@ -250,44 +251,11 @@ class MainWindow:
         Thread(target=run, name="client-worker", daemon=True).start()
 
     def _poll(self):
-        # This method and every widget update run on Tk's main thread.
+        """キューを空にしてから、次の確認または終了処理に進む。"""
         try:
             while True:
                 event = self.events.get_nowait()
-                if isinstance(event, UsersLoaded):
-                    if not self.closing:
-                        self._show_users(event)
-                elif isinstance(event, UserRegistered):
-                    self.pending_user_id = event.user_id
-                    if self.registration is not None:
-                        self._close_registration()
-                elif isinstance(event, RegistrationIssue):
-                    if self.registration is not None and not self.closing:
-                        self.registration.show_issue(event.message, event.duplicate)
-                elif isinstance(event, HistoryLoaded):
-                    if not self.closing and event.user_id == self.selected_user.get():
-                        self._show_history(event)
-                elif isinstance(event, BaselineChanged):
-                    if self.history is not None and self.history.user_id == event.user_id:
-                        self.history.mark_baseline(event.measurement_id)
-                elif isinstance(event, CaptureTimeRequired):
-                    self.busy = False
-                    if not self.closing:
-                        self._ask_capture_time(event)
-                    self._update_controls()
-                elif event.kind == "finished":
-                    self.busy = False
-                    self._update_controls()
-                elif event.kind == "status":
-                    self.status.set(f"状態：{event.text}")
-                elif event.kind == "response":
-                    try:
-                        response = json.dumps(json.loads(event.text), ensure_ascii=False, indent=2)
-                    except (ValueError, RecursionError):
-                        response = event.text
-                    self._append(response + "\n")
-                else:
-                    self._log(event.text)
+                self._handle_event(event)
         except Empty:
             pass
         if self.closing:
@@ -296,6 +264,44 @@ class MainWindow:
                 return
             self.status.set("状態：終了処理中")
         self.poll_id = self.root.after(50, self._poll)
+
+    def _handle_event(self, event: ServiceEvent):
+        """ワーカーの通知をTkのメインスレッドで画面に反映する。"""
+        if isinstance(event, UsersLoaded):
+            if not self.closing:
+                self._show_users(event)
+        elif isinstance(event, UserRegistered):
+            self.pending_user_id = event.user_id
+            if self.registration is not None:
+                self._close_registration()
+        elif isinstance(event, RegistrationIssue):
+            if self.registration is not None and not self.closing:
+                self.registration.show_issue(event.message, event.duplicate)
+        elif isinstance(event, HistoryLoaded):
+            if not self.closing and event.user_id == self.selected_user.get():
+                self._show_history(event)
+        elif isinstance(event, BaselineChanged):
+            if self.history is not None and self.history.user_id == event.user_id:
+                self.history.mark_baseline(event.measurement_id)
+        elif isinstance(event, CaptureTimeRequired):
+            # 手入力後の再送は新しい処理として開始するため、先に実行中状態を解除する。
+            self.busy = False
+            if not self.closing:
+                self._ask_capture_time(event)
+            self._update_controls()
+        elif event.kind == "finished":
+            self.busy = False
+            self._update_controls()
+        elif event.kind == "status":
+            self.status.set(f"状態：{event.text}")
+        elif event.kind == "response":
+            try:
+                response = json.dumps(json.loads(event.text), ensure_ascii=False, indent=2)
+            except (ValueError, RecursionError):
+                response = event.text
+            self._append(response + "\n")
+        else:
+            self._log(event.text)
 
     def _append(self, text: str):
         self.output.configure(state=tk.NORMAL)
