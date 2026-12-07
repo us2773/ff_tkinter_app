@@ -91,12 +91,20 @@ class VideoService:
         emit(HistoryLoaded(user_id, measurements, baseline))
         emit(AppEvent("status", "測定履歴を取得しました"))
 
-    def load_comparisons(self, user_id, measurement_id, emit, cancelled):
+    def load_comparisons(self, user_id, measurement_id, emit, cancelled, mode="both"):
         self._check_cancelled(cancelled)
         emit(AppEvent("status", "前回・基準との比較を取得中"))
-        payload = self._resource(self.client.get_comparisons(user_id, measurement_id), emit, "比較の取得")
+        if mode not in ("both", "previous", "baseline"):
+            raise ValueError("比較表示の指定が不正です。")
+        response = self.client.get_comparisons(user_id, measurement_id)
+        # Keep error bodies intact; successful single-mode views show only the chosen comparison.
+        sink = emit if mode == "both" or not response.ok else lambda event: (
+            emit(event) if not isinstance(event, AppEvent) or event.kind != "response" else None)
+        payload = self._resource(response, sink, "比較の取得")
         if payload.get("measurement_id") != measurement_id or not {"previous", "baseline"} <= payload.keys():
             raise ValueError("比較結果の応答形式が正しくありません。")
+        if mode != "both":
+            emit(AppEvent("response", json.dumps({"measurement_id": measurement_id, mode: payload[mode]}, ensure_ascii=False)))
         emit(AppEvent("status", "比較結果を受信しました（判定・警告は本文を確認）"))
 
     def compare_pair(self, user_id, reference_id, target_id, method, emit, cancelled):

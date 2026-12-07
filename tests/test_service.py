@@ -13,6 +13,21 @@ from ff_tkinter_app.application.service import VideoService
 
 
 class ServiceTests(unittest.TestCase):
+    def test_single_comparison_displays_only_selected_result(self):
+        import json
+        self.client.get_comparisons.return_value = ApiResponse(200,
+            '{"measurement_id":"m","previous":null,"baseline":{"status":"failed","metadata":{"warnings":[]}}}')
+        for mode in ("previous", "baseline", "both"):
+            self.events.clear()
+            self.service.load_comparisons("a", "m", self.events.append, self.cancelled, mode=mode)
+            bodies = [json.loads(e.text) for e in self.events if e.kind == "response"]
+            self.assertEqual(len(bodies), 1)
+            if mode != "both":
+                self.assertEqual(set(bodies[0]), {"measurement_id", mode})
+            else:
+                self.assertIn("previous", bodies[0])
+                self.assertIn("baseline", bodies[0])
+
     def test_saved_measurement_fetches_comparison_and_retains_both_responses(self):
         self.response = ApiResponse(200, '{"measurement":{"measurement_id":"m","user_id":"a"}}')
         body = '{"measurement_id":"m","previous":null,"baseline":null,"advise":null}'
