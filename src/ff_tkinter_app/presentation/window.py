@@ -208,8 +208,8 @@ class MainWindow:
     def _set_baseline(self, user_id: str, measurement_id: str):
         self._start(lambda emit, cancelled: self.service.set_baseline(user_id, measurement_id, emit, cancelled))
 
-    def _compare(self, user_id, measurement_id):
-        self._start(lambda emit, cancelled: self.service.load_comparisons(user_id, measurement_id, emit, cancelled))
+    def _compare(self, user_id, measurement_id, mode="both"):
+        self._start(lambda emit, cancelled: self.service.load_comparisons(user_id, measurement_id, emit, cancelled, mode=mode))
 
     def _compare_pair(self, user_id, reference_id, target_id, method):
         self._start(lambda emit, cancelled: self.service.compare_pair(

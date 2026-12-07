@@ -43,31 +43,61 @@ class HistoryWindow:
             command=lambda: on_set_baseline(self.user_id, self.rows.selection()[0]),
         )
         self.set_baseline_button.grid(row=1, column=0, sticky="e", pady=(8, 0))
-        self.compare_button = ttk.Button(content, text="前回・基準との比較",
-            command=lambda: on_compare(self.user_id, self.rows.selection()[0]))
-        self.compare_button.grid(row=2, column=0, sticky="e", pady=4)
-        ttk.Label(content, text="任意比較：比較元を選択（比較先は上の選択行）").grid(row=3, column=0, sticky="w")
-        self.reference = ttk.Combobox(content, state="readonly", width=48)
-        self.reference.grid(row=4, column=0, sticky="ew")
-        self.method = ttk.Combobox(content, state="readonly", values=("前回として比較", "基準として比較"))
-        self.method.current(0)
-        self.method.grid(row=5, column=0, sticky="w")
-        self.pair_button = ttk.Button(content, text="選択した2測定を比較", command=lambda:
-            on_compare_pair(self.user_id, self.reference_ids[self.reference.current()],
-                            self.rows.selection()[0], self.method.current()))
-        self.pair_button.grid(row=6, column=0, sticky="e")
-        self.reference.bind("<<ComboboxSelected>>", lambda _: self.set_busy(self.busy))
+        normal = ttk.LabelFrame(content, text="表で選択した測定を比較", padding=8)
+        normal.grid(row=2, column=0, sticky="ew", pady=8)
+        self.compare_buttons = {}
+        for column, (mode, label) in enumerate((("previous", "前回との比較"),
+                ("baseline", "基準との比較"), ("both", "前回・基準との比較"))):
+            button = ttk.Button(normal, text=label, command=lambda mode=mode:
+                on_compare(self.user_id, self.rows.selection()[0], mode))
+            button.grid(row=0, column=column, padx=4)
+            self.compare_buttons[mode] = button
+        self.compare_button = self.compare_buttons["both"]
+        pair = ttk.LabelFrame(content, text="任意の2測定を比較", padding=8)
+        pair.grid(row=3, column=0, sticky="nsew")
+        pair.columnconfigure(0, weight=1)
+        pair.columnconfigure(2, weight=1)
+        ttk.Label(pair, text="左の測定と比べて、右の測定がどう変化したかを表示します。").grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=4)
+        self.left = tk.StringVar(value="")
+        self.right = tk.StringVar(value="")
+        self.radio_frames = []
+        for column, title in ((0, "この測定と比べて"), (2, "この測定の変化を見る")):
+            box = ttk.LabelFrame(pair, text=title, padding=4)
+            box.grid(row=1, column=column, sticky="nsew")
+            canvas = tk.Canvas(box, height=150, width=260, highlightthickness=0)
+            scroll = ttk.Scrollbar(box, orient="vertical", command=canvas.yview)
+            canvas.configure(yscrollcommand=scroll.set)
+            canvas.pack(side="left", fill="both", expand=True)
+            scroll.pack(side="right", fill="y")
+            frame = ttk.Frame(canvas)
+            canvas.create_window((0, 0), window=frame, anchor="nw")
+            frame.bind("<Configure>", lambda event, canvas=canvas:
+                       canvas.configure(scrollregion=canvas.bbox("all")))
+            self.radio_frames.append(frame)
+        ttk.Label(pair, text="→").grid(row=1, column=1, padx=10)
+        self.radio_buttons = []
+        self.pair_button = ttk.Button(pair, text="左と比べた右の結果を表示", command=lambda:
+            on_compare_pair(self.user_id, self.left.get(), self.right.get(), 0))
+        self.pair_button.grid(row=2, column=0, columnspan=3, pady=8)
         self.rows.bind("<<TreeviewSelect>>", lambda _: self.set_busy(self.busy))
         self.show_history(history)
 
     def show_history(self, history: HistoryLoaded):
         self.rows.delete(*self.rows.get_children())
         self.baseline = history.baseline_measurement_id
-        self.reference_ids = [row.measurement_id for row in history.measurements]
-        self.reference.configure(values=[f"{row.captured_at.astimezone().isoformat()} | {row.measurement_id}"
-                                         for row in history.measurements])
-        if self.reference_ids:
-            self.reference.current(0)
+        self.left.set("")
+        self.right.set("")
+        self.radio_buttons = []
+        for frame, variable in zip(self.radio_frames, (self.left, self.right)):
+            for widget in frame.winfo_children():
+                widget.destroy()
+            for index, row in enumerate(history.measurements):
+                label = f"{index + 1}. {row.captured_at.astimezone().isoformat(sep=' ', timespec='seconds')}"
+                button = ttk.Radiobutton(frame, text=label, variable=variable,
+                    value=row.measurement_id, command=lambda: self.set_busy(self.busy))
+                button.pack(anchor="w", pady=2)
+                self.radio_buttons.append(button)
         for row in history.measurements:
             self.rows.insert(
                 "", "end", iid=row.measurement_id,
@@ -86,12 +116,12 @@ class HistoryWindow:
         selected = self.rows.selection()
         enabled = not busy and selected and selected[0] != self.baseline
         self.set_baseline_button.state(["!disabled" if enabled else "disabled"])
-        self.compare_button.state(["!disabled" if not busy and selected else "disabled"])
-        index = self.reference.current()
-        pair_ready = not busy and selected and index >= 0 and self.reference_ids[index] != selected[0]
+        for button in self.compare_buttons.values():
+            button.state(["!disabled" if not busy and selected else "disabled"])
+        pair_ready = not busy and self.left.get() and self.right.get() and self.left.get() != self.right.get()
         self.pair_button.state(["!disabled" if pair_ready else "disabled"])
-        self.reference.configure(state="disabled" if busy else "readonly")
-        self.method.configure(state="disabled" if busy else "readonly")
+        for button in self.radio_buttons:
+            button.state(["disabled" if busy else "!disabled"])
 
     def mark_baseline(self, measurement_id: str):
         if self.baseline is not None:
