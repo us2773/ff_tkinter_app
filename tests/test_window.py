@@ -15,6 +15,21 @@ from ff_tkinter_app.presentation.window import MainWindow
 
 
 class WindowTests(unittest.TestCase):
+    def test_comparison_buttons_route_selected_measurements(self):
+        self.choose_user()
+        history = HistoryLoaded("a", (
+            MeasurementSummary("new", datetime.fromisoformat("2026-12-07T00:00:00Z")),
+            MeasurementSummary("old", datetime.fromisoformat("2026-12-06T00:00:00Z"))), None)
+        self.window._show_history(history)
+        self.window.history.compare_button.invoke()
+        self.pump_until_idle()
+        self.assertEqual(self.service.load_comparisons.call_args.args[:2], ("a", "new"))
+        self.window.history.reference.current(1)
+        self.window.history.set_busy(False)
+        self.window.history.pair_button.invoke()
+        self.pump_until_idle()
+        self.assertEqual(self.service.compare_pair.call_args.args[:4], ("a", "old", "new", 0))
+
     def setUp(self):
         # Collect Tcl objects left by previous tests on the Tk thread.
         gc.collect()

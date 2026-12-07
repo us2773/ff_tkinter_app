@@ -199,13 +199,21 @@ class MainWindow:
 
     def _show_history(self, event: HistoryLoaded):
         if self.history is None:
-            self.history = HistoryWindow(self.root, event, self._set_baseline, self._close_history)
+            self.history = HistoryWindow(self.root, event, self._set_baseline, self._close_history,
+                                         self._compare, self._compare_pair)
         else:
             self.history.show_history(event)
         self.history.set_busy(self.busy)
 
     def _set_baseline(self, user_id: str, measurement_id: str):
         self._start(lambda emit, cancelled: self.service.set_baseline(user_id, measurement_id, emit, cancelled))
+
+    def _compare(self, user_id, measurement_id):
+        self._start(lambda emit, cancelled: self.service.load_comparisons(user_id, measurement_id, emit, cancelled))
+
+    def _compare_pair(self, user_id, reference_id, target_id, method):
+        self._start(lambda emit, cancelled: self.service.compare_pair(
+            user_id, reference_id, target_id, method, emit, cancelled))
 
     def _close_history(self):
         if self.history is not None:
