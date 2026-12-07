@@ -124,7 +124,7 @@ docker compose --env-file .env --project-name fatigue-analysis-kit -f compose.ya
 | --- | --- |
 | 利用者一覧 | `GET /v2/users` |
 | 利用者登録 | `POST /v2/users`。表示名を送り、発行された利用者IDを取得 |
-| 動画送信 | `POST /v2/analyses`。クエリに `pipeline=daily`、`user_id`、`captured_at` を指定し、本文に動画バイナリを送信 |
+| 動画送信 | `POST /v2/analyses`。クエリに `user_id`、`captured_at` を指定し、本文に動画バイナリを送信 |
 | 測定履歴 | `GET /v2/users/{user_id}/measurements` |
 | 基準表情の設定 | `PUT /v2/users/{user_id}/baseline`。JSON本文に `measurement_id` を指定 |
 
@@ -170,3 +170,5 @@ GUIのテストは、利用者選択、ファイル送信時の日時自動取�
 任意比較は表の選択から独立しています。「この測定と比べて」→「この測定の変化を見る」の左右の枠で、それぞれラジオボタンを選びます。「左と比べた右の結果を表示」を押すと、左の測定と比べた右の変化を表示します。文言は「前回より」に固定します。未選択または同じ測定同士は実行できません。
 
 新しい比較GET APIに対応したサーバーが必要です。値・差・説明・warnings・null・エラーを省略せず表示します。HTTP 200でも比較結果がfailedの場合があるため、本文のstatusを確認してください。クライアント側では特徴量や説明を計算しません。
+
+分析PipelineとKedro環境はサーバーの設定で決定します。クライアントはPipelineを送信しません。

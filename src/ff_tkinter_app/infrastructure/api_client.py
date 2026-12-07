@@ -50,7 +50,6 @@ class HttpAnalysisClient:
                 on_waiting: Callable[[], None]) -> ApiResponse:
         media_type = {".mp4": "video/mp4", ".mov": "video/quicktime"}[video.suffix.lower()]
         query = urlencode({
-            "pipeline": "daily",
             "user_id": user_id,
             "captured_at": captured_at.isoformat(),
         })

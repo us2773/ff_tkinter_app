@@ -75,7 +75,7 @@ class ClientIntegrationTests(unittest.TestCase):
         request = urlsplit(self.received["path"])
         self.assertEqual(request.path, "/v2/analyses")
         self.assertEqual(parse_qs(request.query), {
-            "pipeline": ["daily"], "user_id": [USER_ID], "captured_at": [CAPTURED_AT.isoformat()],
+            "user_id": [USER_ID], "captured_at": [CAPTURED_AT.isoformat()],
         })
         self.assertEqual(self.received["data"], self.payload)
         self.assertEqual(self.received["headers"]["Content-Type"], "video/mp4")
@@ -172,7 +172,7 @@ class ClientWireTests(unittest.TestCase):
                         target = headers.split(b" ", 2)[1].decode("ascii")
                         self.assertTrue(target.startswith("/v2/analyses?"))
                         self.assertEqual(parse_qs(urlsplit(target).query), {
-                            "pipeline": ["daily"], "user_id": [USER_ID],
+                            "user_id": [USER_ID],
                             "captured_at": [CAPTURED_AT.isoformat()],
                         })
                         self.assertIn(f"Content-Type: {media_type}".encode(), headers)
