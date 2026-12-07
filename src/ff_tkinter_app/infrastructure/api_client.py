@@ -31,6 +31,14 @@ class HttpAnalysisClient:
     def get_history(self, user_id: str) -> ApiResponse:
         return self._request("GET", f"/v2/users/{quote(user_id, safe='')}/measurements")
 
+    def get_comparisons(self, user_id: str, measurement_id: str) -> ApiResponse:
+        return self._request("GET", f"/v2/users/{quote(user_id, safe='')}/measurements/"
+                             f"{quote(measurement_id, safe='')}/comparisons")
+
+    def compare_pair(self, user_id: str, reference_id: str, target_id: str, method: int) -> ApiResponse:
+        query = urlencode(dict(reference_id=reference_id, target_id=target_id, method=method))
+        return self._request("GET", f"/v2/users/{quote(user_id, safe='')}/comparisons?{query}")
+
     def set_baseline(self, user_id: str, measurement_id: str) -> ApiResponse:
         return self._request(
             "PUT", f"/v2/users/{quote(user_id, safe='')}/baseline",

@@ -13,6 +13,21 @@ from ff_tkinter_app.application.service import VideoService
 
 
 class ServiceTests(unittest.TestCase):
+    def test_saved_measurement_fetches_comparison_and_retains_both_responses(self):
+        self.response = ApiResponse(200, '{"measurement":{"measurement_id":"m","user_id":"a"}}')
+        body = '{"measurement_id":"m","previous":null,"baseline":null,"advise":null}'
+        self.client.get_comparisons.return_value = ApiResponse(200, body)
+        self.service.send_video(self.video, "a", self.captured_at, self.events.append, self.cancelled)
+        self.client.get_comparisons.assert_called_once_with("a", "m")
+        self.assertIn(AppEvent("response", body), self.events)
+        self.assertIn(AppEvent("response", self.response.body), self.events)
+
+    def test_comparison_failure_does_not_undo_saved_measurement(self):
+        self.response = ApiResponse(200, '{"measurement":{"measurement_id":"m","user_id":"a"}}')
+        self.client.get_comparisons.side_effect = TimeoutError("timeout")
+        self.service.send_video(self.video, "a", self.captured_at, self.events.append, self.cancelled)
+        self.assertIn(AppEvent("status", "測定保存済み・比較取得に失敗"), self.events)
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
