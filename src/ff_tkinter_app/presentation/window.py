@@ -1,6 +1,7 @@
 from datetime import datetime
 import http.client
 import json
+import sys
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, Thread
@@ -64,7 +65,8 @@ class MainWindow:
         self.status = tk.StringVar(value="状態：待機中")
         ttk.Label(content, textvariable=self.status).grid(row=2, column=0, sticky="w", pady=(0, 12))
         ttk.Label(content, text="処理ログ・受信JSON").grid(row=3, column=0, sticky="w", pady=(0, 4))
-        self.output = ScrolledText(content, wrap=tk.WORD, font=("Consolas", 11), state=tk.DISABLED)
+        log_font = "MS Gothic" if sys.platform == "win32" else "Consolas"
+        self.output = ScrolledText(content, wrap=tk.WORD, font=(log_font, 11), state=tk.DISABLED)
         self.output.grid(row=4, column=0, sticky="nsew")
         # Explicit selection/copy shortcuts also work while the log is read-only.
         self.output.bind("<Control-a>", self._select_all)
